@@ -768,5 +768,6 @@ const US_RE = new RegExp('\\b(' + US_WORDS.join('|') + '|\\w+(?<!s|pr|sei|cap|re
   ok('no console/page errors', errors.length === 0, errors.join(' | '));
   console.log(results.join('\n'));
   console.log(`\n${results.filter(r => r.startsWith('PASS')).length}/${results.length} passed`);
+  if (results.some(r => !r.startsWith('PASS'))) process.exitCode = 1; // so a failed check turns the GitHub run red
   await browser.close();
 })().catch(e => { console.error(e); process.exit(1); });

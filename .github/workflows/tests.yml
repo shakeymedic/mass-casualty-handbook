@@ -1,0 +1,24 @@
+# On every pull request and every change to main: checks index.html was rebuilt from src/
+# (python3 src/build.py) and runs the browser checks in src/test.js.
+name: Tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: index.html matches the files in src/
+        run: python3 src/build.py && git diff --exit-code index.html
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save --no-package-lock playwright@1
+      - run: npx playwright install --with-deps chromium
+      - run: node src/test.js
+        env:
+          SHOTS_DIR: ${{ runner.temp }}/screenshots
