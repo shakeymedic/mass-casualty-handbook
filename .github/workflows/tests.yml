@@ -19,6 +19,10 @@ jobs:
           node-version: 22
       - run: npm install --no-save --no-package-lock playwright@1
       - run: npx playwright install --with-deps chromium
+      # The checks block the network, so Google Fonts cannot load. Install the page's
+      # own body font so widths match what readers see (the runner's default,
+      # DejaVu Sans, is wider and makes the layout checks fail).
+      - run: sudo apt-get install -y fonts-ibm-plex
       - run: node src/test.js
         env:
           SHOTS_DIR: ${{ runner.temp }}/screenshots
