@@ -1,0 +1,28 @@
+# On every pull request and every change to main: checks index.html was rebuilt from src/
+# (python3 src/build.py) and runs the browser checks in src/test.js.
+name: Tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: index.html matches the files in src/
+        run: python3 src/build.py && git diff --exit-code index.html
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save --no-package-lock playwright@1
+      - run: npx playwright install --with-deps chromium
+      # The checks block the network, so Google Fonts cannot load. Install the page's
+      # own body font so widths match what readers see (the runner's default,
+      # DejaVu Sans, is wider and makes the layout checks fail).
+      - run: sudo apt-get install -y fonts-ibm-plex
+      - run: node src/test.js
+        env:
+          SHOTS_DIR: ${{ runner.temp }}/screenshots
