@@ -199,6 +199,7 @@ label{font-size:.9rem}
 .act{font:inherit;font-size:.88rem;text-align:left;border:1px solid var(--border-strong);background:var(--surface);color:var(--text);border-radius:8px;padding:8px 10px;cursor:pointer}
 .act[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--accent);color:var(--accent-text);font-weight:600}
 .act[aria-pressed="true"]::before{content:"\2713 "}
+.act:disabled,.choice input:disabled{cursor:not-allowed}
 .kv{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 12px;font-size:.92rem;margin:8px 0}
 .kv dt{font-weight:600;color:var(--text-muted)} .kv dd{margin:0}
 .vitals{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
@@ -416,6 +417,7 @@ h2.sub,h3.sub{font-size:1rem;font-family:var(--font-body);font-weight:600;margin
 /* While a run is in progress the clock sticks under the header and the category buttons stick to the bottom of the screen, so both stay in view on short screens. */
 #sgRun .timer{position:sticky;top:57px;z-index:3;background:var(--surface);padding:6px 0;margin:4px 0 8px}
 #sgRun .cat-row{position:sticky;bottom:0;z-index:3;background:var(--surface);padding:8px 0 10px;margin:6px 0 0;border-top:1px solid var(--border)}
+@media (max-width:420px){#sgRun .cat-row{display:grid;grid-template-columns:1fr 1fr;gap:6px}#sgRun .cat-btn{min-width:0}#sgRun .cat-btn .tag{font-size:.76rem;padding:6px 5px}}
 #tab-surge.running > .lead,#tab-surge.running > .callout{display:none}
 #sgPause{margin:8px 0}
 .timer .t-num{font-family:var(--font-mono);font-size:1.6rem;font-weight:600;min-width:4ch}
@@ -455,6 +457,8 @@ h2.sub,h3.sub{font-size:1rem;font-family:var(--font-body);font-weight:600;margin
 .cas{border:2px dashed var(--border-strong);border-radius:12px;padding:12px;background:var(--surface);font-size:.9rem}
 .cas h3{margin:0 0 4px;font-family:var(--font-head);font-size:1rem}
 .cas .kv{font-size:.85rem}
+.cas-key{border-top:1px dashed var(--border-strong);padding-top:6px}
+.cas-key p{margin:0 0 4px}
 .gloss{margin:0}
 .gloss .g{display:grid;grid-template-columns:minmax(0,1fr);gap:2px;padding:12px 0;border-bottom:1px solid var(--border)}
 @media (min-width:700px){.gloss .g{grid-template-columns:200px minmax(0,1fr);gap:4px 20px}}
@@ -484,6 +488,8 @@ h2.sub,h3.sub{font-size:1rem;font-family:var(--font-body);font-weight:600;margin
   #printRoot .cas-cards{display:grid;grid-template-columns:1fr 1fr;gap:8mm}
   #printRoot .cas{break-inside:avoid;border:1.5pt dashed #000}
   #printRoot textarea{border:1px solid #000;min-height:28mm;width:100%;resize:none}
+  #printRoot .print-val{border:1px solid #000;padding:2mm;font-weight:400;white-space:pre-wrap;overflow-wrap:anywhere}
+  #printRoot .print-val.area{min-height:28mm}
   #printRoot .qr{border:2pt solid #000}
 }
 /* ===== Three site sections: Research / Planning for incidents / Training and practice ===== */
@@ -1571,9 +1577,10 @@ main p,main li,main dd{max-width:75ch}
         <input type="range" id="modMtc" min="1" max="6" value="2">
       </label>
       <label>Your P1 capacity per MTC per hour
-        <input type="number" id="modCap" min="1" max="50" step="1" placeholder="local figure">
+        <input type="number" id="modCap" min="1" max="50" step="1" placeholder="local figure" aria-describedby="modCapErr">
       </label>
     </div>
+    <p class="small res-warn" id="modCapErr" role="status"></p>
     <p class="small" id="modBasis"></p>
     <div style="display:flex;flex-direction:column;gap:6px;margin:8px 0">
       <label><input type="checkbox" id="modElderly"> Apply the illustrative older-adult under-triage factor (&times;0.88, no source)</label>
@@ -2056,7 +2063,7 @@ const esc = s => String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&
 const link = (t,u) => u ? `<a class="url" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(t)}</a>` : esc(t);
 const store = {
   get(k){try{return window.localStorage.getItem(k);}catch(e){return null;}},
-  set(k,v){try{window.localStorage.setItem(k,v);}catch(e){}}
+  set(k,v){try{window.localStorage.setItem(k,v);return true;}catch(e){return false;}} // false: not saved
 };
 const STATUS_LABEL={ok:"Confirmed",partial:"Partly correct",unverified:"Unverified"};
 const badge = st => `<span class="badge ${st}">${STATUS_LABEL[st]||st}</span>`;
@@ -2123,7 +2130,8 @@ function showTab(id,focus){
   $("#crumb").innerHTML=crumbHTML(id);
   const sk=TAB_SEC[id]; if(SEC_ICON[sk]) $("#main").dataset.sec=sk; else delete $("#main").dataset.sec;
   store.set("mch-tab",id);
-  closeDrawer();
+  if(closeDrawer()) focusHeading(id);
+  drillClock();
   if(id!=="surge") surgePauseIfRunning();
   if(id==="incidents") setIncBar();
   if(focus){window.scrollTo(0,0);}
@@ -2139,7 +2147,7 @@ function route(focus){
   let h=decodeURIComponent(location.hash.slice(1));
   if(!h){ return false; }
   if(HASH_ALIASES[h]){ h=HASH_ALIASES[h]; history.replaceState(null,"","#"+h); }
-  if(TABS.some(t=>t[0]===h)){ showTab(h,focus); if(h==="learn") showModuleList(); return true; }
+  if(TABS.some(t=>t[0]===h)){ if(h==="learn") showModuleList(); showTab(h,focus); return true; }
   const m=h.match(/^learn\/(m\d)$/);
   if(m && MODULES.some(x=>x.id===m[1])){ showTab("learn",focus); openModule(m[1]); return true; }
   const el=document.getElementById(h);
@@ -2147,18 +2155,29 @@ function route(focus){
   if(sec){ showTab(sec.id.slice(4)); if(el.closest("[hidden]")&&sec.id==="tab-incidents"){resetIncFilters();renderIncidents();} revealEl(el); return true; }
   return false;
 }
-window.addEventListener("hashchange",()=>route(true));
+let startTab="home"; // the page shown when the address has no hash
+window.addEventListener("hashchange",()=>{if(!route(true)&&!location.hash.slice(1)){if(startTab==="learn")showModuleList();showTab(startTab,true);}});
 
 // Mobile drawer
 const sidebar=$("#sidebar"), menuBtn=$("#menuBtn");
-function openDrawer(){sidebar.classList.add("open");document.body.classList.add("drawer-open");menuBtn.setAttribute("aria-expanded","true");sidebar.setAttribute("role","dialog");sidebar.setAttribute("aria-modal","true");setTimeout(()=>$("#menuClose").focus(),0);}
-function closeDrawer(){if(!sidebar.classList.contains("open"))return;sidebar.classList.remove("open");document.body.classList.remove("drawer-open");menuBtn.setAttribute("aria-expanded","false");sidebar.removeAttribute("role");sidebar.removeAttribute("aria-modal");}
-menuBtn.addEventListener("click",()=>sidebar.classList.contains("open")?closeDrawer():openDrawer());
-$("#menuClose").addEventListener("click",()=>{closeDrawer();menuBtn.focus();});
-document.addEventListener("keydown",e=>{if(e.key==="Escape"&&sidebar.classList.contains("open")){closeDrawer();menuBtn.focus();}});
-sidebar.addEventListener("click",e=>{const a=e.target.closest("a[href^='#']");if(a&&a.getAttribute("href")===location.hash){closeDrawer();}});
+// While the menu is open the page behind it is inert, and Tab wraps round inside the menu.
+const behindDrawer=document.querySelectorAll(".skip,header.site,#main,#toTop,footer.site");
+let drawerOpener=menuBtn;
+function openDrawer(opener){drawerOpener=opener||menuBtn;behindDrawer.forEach(e=>{e.inert=true;});sidebar.classList.add("open");document.body.classList.add("drawer-open");menuBtn.setAttribute("aria-expanded","true");sidebar.setAttribute("role","dialog");sidebar.setAttribute("aria-modal","true");setTimeout(()=>$("#menuClose").focus(),0);}
+function closeDrawer(){if(!sidebar.classList.contains("open"))return false;behindDrawer.forEach(e=>{e.inert=false;});sidebar.classList.remove("open");document.body.classList.remove("drawer-open");menuBtn.setAttribute("aria-expanded","false");sidebar.removeAttribute("role");sidebar.removeAttribute("aria-modal");return true;}
+function focusHeading(id){const h=$("#tab-"+id+" h1");if(h){h.setAttribute("tabindex","-1");h.focus({preventScroll:true});}}
+menuBtn.addEventListener("click",()=>sidebar.classList.contains("open")?closeDrawer():openDrawer(menuBtn));
+$("#menuClose").addEventListener("click",()=>{closeDrawer();drawerOpener.focus();});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&sidebar.classList.contains("open")){closeDrawer();drawerOpener.focus();}});
+sidebar.addEventListener("click",e=>{const a=e.target.closest("a[href^='#']");if(a&&a.getAttribute("href")===location.hash&&closeDrawer())focusHeading(currentTab);});
+sidebar.addEventListener("keydown",e=>{
+  if(e.key!=="Tab"||!sidebar.classList.contains("open")) return;
+  const f=[...sidebar.querySelectorAll("a[href],button,input")].filter(x=>x.offsetParent!==null), last=f[f.length-1];
+  if(e.shiftKey&&document.activeElement===f[0]){e.preventDefault();last.focus();}
+  else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();f[0].focus();}
+});
 // Phone: the search field lives in the drawer; this header button opens it one tap away.
-$("#searchBtn").addEventListener("click",()=>{openDrawer();setTimeout(()=>$("#siteSearchM").focus(),0);});
+$("#searchBtn").addEventListener("click",()=>{openDrawer($("#searchBtn"));setTimeout(()=>$("#siteSearchM").focus(),0);});
 // Desktop sidebar: show a fade at the bottom while more links lie below the visible part.
 (function(){
   const cue=()=>{sidebar.classList.toggle("has-more",!sidebar.classList.contains("open")&&sidebar.scrollHeight-sidebar.clientHeight-sidebar.scrollTop>8);};
@@ -2190,7 +2209,9 @@ function wireTablist(list,onSelect){
 const PROG_KEY="mch-progress-v1";
 function loadProgress(){try{const s=store.get(PROG_KEY);const p=s?JSON.parse(s):null;if(p&&typeof p==="object"&&p.modules)return p;}catch(e){}return{modules:{},surge:[]};}
 let PROGRESS=loadProgress();
-function saveProgress(){store.set(PROG_KEY,JSON.stringify(PROGRESS));}
+let progressSaved=true;
+function saveProgress(){progressSaved=store.set(PROG_KEY,JSON.stringify(PROGRESS));}
+const NOT_SAVED="Your progress could not be saved in this browser. It will be lost when you close or reload this page.";
 const PASS=0.8;
 function modState(m){
   const r=PROGRESS.modules[m.id]||{};
@@ -2218,7 +2239,7 @@ function renderProgress(){
     <p style="margin:0"><span class="big-num">${passed}/${MODULES.length}</span> <span class="muted">modules passed</span></p>
     <div class="pbar" style="margin:10px 0" role="img" aria-label="${passed} of ${MODULES.length} modules passed"><span style="width:${Math.round(100*passed/MODULES.length)}%"></span></div>
     ${next?`<p class="small" style="margin:4px 0 10px">Next: <b>Module ${next[0].n}, ${esc(next[0].title)}</b></p><a class="btn" href="#learn/${next[0].id}">${next[1].status==="notstarted"?"Begin":"Continue"} Module ${next[0].n}</a>`:`<p class="small">All modules passed. Try the <a href="#surge">timed surge exercise</a>.</p>`}
-    <p class="small muted" style="margin:10px 0 0">Saved in this browser only.</p>`;
+    <p class="small muted" style="margin:10px 0 0">${progressSaved?"Saved in this browser only.":"Not saved: this browser is blocking storage, so progress will be lost when you close or reload this page."}</p>`;
   const nl=$("#navLearnN"); if(nl) nl.textContent=`${passed}/${MODULES.length}`;
   renderModuleGrid();
 }
@@ -2256,7 +2277,7 @@ function openModule(id){
     </div>
     <div role="tabpanel" id="mp-learn" aria-labelledby="mt-learn" tabindex="0" hidden>
       <div class="module-content">${m.content.replace(/<h4>/g,'<h2 class="sub">').replace(/<\/h4>/g,"</h2>")}</div>
-      <h2 class="sub">Go deeper</h2><ul class="tight">${m.links.map(([t,l])=>`<li><a href="#${t}">${esc(l)}</a>${secTag(t)}</li>`).join("")}</ul>
+      <h2 class="sub">Go deeper</h2><ul class="tight">${m.links.map(([t,l,mode])=>`<li><a href="#${t}"${mode?` data-sgmode="${mode}"`:""}>${esc(l)}</a>${secTag(t)}</li>`).join("")}</ul>
       <p><button class="btn" type="button" data-goto-tab="mt-quiz">Take the knowledge check</button></p>
     </div>
     <div role="tabpanel" id="mp-quiz" aria-labelledby="mt-quiz" tabindex="0" hidden>
@@ -2325,12 +2346,13 @@ function updateQuizSummary(m){
   const st=modState(m), el=$("#quizSummary"); if(!el) return;
   if(!st.complete){el.innerHTML=st.done?`<p class="small muted">${st.done} of ${st.total} answered.</p>`:"";return;}
   const need=Math.ceil(PASS*st.total);
-  el.innerHTML=`<div class="feedback ${st.passed?"good":"mixed"}"><h4>${st.passed?"\u2713 Module passed":"Not yet passed"}: ${st.correct}/${st.total} this attempt${st.best?` (best ${st.best}/${st.total})`:""}</h4>
-    <p>${st.passed?"Your progress has been saved in this browser.":`You need ${need} of ${st.total}. Review the teaching and try again.`}</p>
+  const passedNow=st.correct>=need; // this attempt; an earlier pass is kept but reported separately
+  el.innerHTML=`<div class="feedback ${passedNow?"good":"mixed"}"><h4>${passedNow?"\u2713 Module passed":st.passed?"Not passed this time":"Not yet passed"}: ${st.correct}/${st.total} this attempt${st.best?` (best ${st.best}/${st.total})`:""}</h4>
+    <p>${passedNow?"":`You need ${need} of ${st.total}. Review the teaching and try again. ${st.passed?"Your earlier pass still counts. ":""}`}${!progressSaved?NOT_SAVED:passedNow?"Your progress has been saved in this browser.":""}</p>
     <button class="btn secondary" type="button" id="quizRetry">Retry the knowledge check</button></div>`;
   $("#quizRetry").addEventListener("click",()=>{const r=PROGRESS.modules[m.id];r.answers={};saveProgress();openModule(m.id);$("#mt-quiz").click();});
 }
-$("#resetProgress").addEventListener("click",()=>{if(!confirm("Reset your saved progress for all modules?"))return;PROGRESS={modules:{},surge:[]};saveProgress();renderProgress();renderSurgeHistory();});
+$("#resetProgress").addEventListener("click",()=>{if(!confirm("Reset your saved progress for all modules? Your timed surge runs are kept."))return;PROGRESS.modules={};saveProgress();renderProgress();});
 
 // ============ Interactive triage trainer ============
 let trTool="TST", trCardIx=0, trPath=[], trDone=false, trWhyOpen=false;
@@ -2446,6 +2468,14 @@ function surgeStart(){
   $("#sgCats").innerHTML=opts.map(([v,cls,l])=>`<button type="button" class="cat-btn" data-cat="${v}"><span class="tag ${cls}">${l}</span><small>${v==="SILVER"?"black on silver":v==="DEAD"?"MITT only":({P1:"immediate",P2:"urgent",P3:"walking / minor"})[v]}</small></button>`).join("");
   surgeNext();
 }
+// Keep the start of the case readable between the sticky clock and the sticky answers on small screens.
+function surgeShowCase(){
+  const head=document.querySelector("header.site").offsetHeight;
+  $("#sgRun .timer").style.top=head+"px"; // the header wraps on the narrowest phones, so stick below its real height
+  const top=$("#sgCase").getBoundingClientRect(), clock=$("#sgRun .timer").getBoundingClientRect(), cats=$("#sgCats").getBoundingClientRect();
+  if(top.top>=clock.bottom&&top.bottom<=cats.top&&clock.top>=0) return;
+  window.scrollBy(0,top.top-head-clock.height-4);
+}
 function surgeNext(){
   clearInterval(SG.timer);
   SG.i++;
@@ -2463,6 +2493,7 @@ function surgeNext(){
   SG.timer=setInterval(surgeTick,200);
   $("#sgLive").textContent=`Casualty ${SG.i+1} of ${SG.cards.length} has arrived. ${SG.limit} seconds.`;
   const first=$("#sgCats button"); if(first) first.focus({preventScroll:true});
+  surgeShowCase();
 }
 function surgeTick(){
   const el=(performance.now()-SG.t0)/1000, left=Math.max(0,SG.limit-el);
@@ -2476,6 +2507,7 @@ function surgeDecide(ch){
   clearInterval(SG.timer);
   const c=SG.cards[SG.i], exp=SG.mode==="TST"?c.expectedTST:c.expectedMITT;
   const t=Math.min(SG.limit,(performance.now()-SG.t0)/1000);
+  if(t>=SG.limit) ch=null; // the time limit applies to the answer itself, not only to the next clock update
   SG.results.push({id:c.id,exp,ch,t,cls:classify(exp,ch)});
   $("#sgCats").querySelectorAll("button").forEach(b=>b.disabled=true);
   $("#sgArrive").textContent=ch===null?"Time up. Next casualty arriving…":"Decision recorded. Next casualty arriving…";
@@ -2485,10 +2517,10 @@ function surgeFinish(){
   clearInterval(SG.timer);
   const R=SG.results, n=R.length, k=x=>R.filter(r=>r.cls===x).length;
   const decided=R.filter(r=>r.ch!==null), times=decided.map(r=>r.t).sort((a,b)=>a-b);
-  const mean=times.length?times.reduce((a,b)=>a+b,0)/times.length:0;
-  const median=times.length?(times.length%2?times[(times.length-1)/2]:(times[times.length/2-1]+times[times.length/2])/2):0;
+  const mean=times.length?times.reduce((a,b)=>a+b,0)/times.length:null; // null: no decisions to average
+  const median=times.length?(times.length%2?times[(times.length-1)/2]:(times[times.length/2-1]+times[times.length/2])/2):null;
   const acc=n?Math.round(100*k("correct")/n):0;
-  PROGRESS.surge=(PROGRESS.surge||[]).concat([{d:new Date().toISOString(),mode:SG.mode,n,acc,over:k("over"),under:k("under"),to:k("timeout"),mean:+mean.toFixed(1)}]).slice(-5);
+  PROGRESS.surge=(PROGRESS.surge||[]).concat([{d:new Date().toISOString(),mode:SG.mode,n,acc,over:k("over"),under:k("under"),to:k("timeout"),mean:mean===null?null:+mean.toFixed(1)}]).slice(-5);
   saveProgress();
   const card=id=>SIMULATION_CARDS.find(c=>c.id===id);
   const CL={correct:["res-ok","\u2713 Correct"],over:["res-warn","\u2191 Over-triage"],under:["res-bad","\u2193 Under-triage"],timeout:["res-bad","\u23F1 No decision"]};
@@ -2502,7 +2534,7 @@ function surgeFinish(){
       <div class="tile"><div class="n" id="sgOver">${k("over")}</div><div class="l">Over-triage</div><div class="s">higher priority than expected</div></div>
       <div class="tile"><div class="n" id="sgUnder">${k("under")}</div><div class="l">Under-triage</div><div class="s">lower priority than expected</div></div>
       <div class="tile"><div class="n">${k("timeout")}</div><div class="l">No decision</div><div class="s">countdown ran out</div></div>
-      <div class="tile"><div class="n">${mean.toFixed(1)} s</div><div class="l">Mean time per decision</div><div class="s">median ${median.toFixed(1)} s</div></div>
+      <div class="tile"><div class="n">${mean===null?"–":mean.toFixed(1)+" s"}</div><div class="l">Mean time per decision</div><div class="s">${mean===null?"No decisions to average":`median ${median.toFixed(1)} s`}</div></div>
     </div>
     <p class="small muted">Definitions used here (training definitions): over-triage means a higher priority than the tool gives (P3 &lt; P2 &lt; P1), or a living category for a casualty the tool labels ${SG.mode==="TST"?"NOT BREATHING":"DEAD"}. Under-triage means a lower priority, or labelling a breathing casualty ${SG.mode==="TST"?"NOT BREATHING":"DEAD"}.</p>
     <div class="table-wrap"><table><thead><tr><th>#</th><th>Card</th><th>Expected</th><th>You chose</th><th>Time</th><th>Result</th></tr></thead><tbody>
@@ -2541,17 +2573,21 @@ function surgeResume(){
   surgeTick(); SG.timer=setInterval(surgeTick,200);
   $("#sgLive").textContent=`Resumed. ${Math.ceil(p.left)} seconds left.`;
   const first=$("#sgCats button"); if(first) first.focus({preventScroll:true});
+  surgeShowCase();
 }
 function surgeAbort(){clearInterval(SG.timer);clearTimeout(SG.next);SG=null;$("#sgRun").hidden=true;$("#sgPause").hidden=true;$("#sgSetup").hidden=false;$("#tab-surge").classList.remove("running");}
 function renderSurgeHistory(){
   const h=(PROGRESS.surge||[]);
-  $("#sgHistory").innerHTML=h.length?`<h3>Your recent runs</h3><div class="table-wrap"><table><thead><tr><th>Date</th><th>Mode</th><th>Accuracy</th><th>Over</th><th>Under</th><th>No decision</th><th>Mean time</th></tr></thead><tbody>${h.slice().reverse().map(r=>`<tr><td>${esc(new Date(r.d).toLocaleString("en-GB",{day:"numeric",month:"long",year:"numeric",hour:"2-digit",minute:"2-digit"}))}</td><td>${esc(r.mode)}</td><td>${r.acc}%</td><td>${r.over}</td><td>${r.under}</td><td>${r.to}</td><td>${r.mean} s</td></tr>`).join("")}</tbody></table></div>`:"";
+  $("#sgHistory").innerHTML=h.length?`<h3>Your recent runs</h3><div class="table-wrap"><table><thead><tr><th>Date</th><th>Mode</th><th>Accuracy</th><th>Over</th><th>Under</th><th>No decision</th><th>Mean time</th></tr></thead><tbody>${h.slice().reverse().map(r=>`<tr><td>${esc(new Date(r.d).toLocaleString("en-GB",{day:"numeric",month:"long",year:"numeric",hour:"2-digit",minute:"2-digit"}))}</td><td>${esc(r.mode)}</td><td>${r.acc}%</td><td>${r.over}</td><td>${r.under}</td><td>${r.to}</td><td>${r.mean==null||r.to===r.n?"No decisions":r.mean+" s"}</td></tr>`).join("")}</tbody></table></div><p><button class="btn secondary" type="button" id="sgClearRuns">Clear recent runs</button></p>`:"";
 }
 function initSurgeExercise(){
   $("#sgStart").addEventListener("click",surgeStart);
   $("#sgCats").addEventListener("click",e=>{const b=e.target.closest("[data-cat]");if(b&&!b.disabled)surgeDecide(b.dataset.cat);});
   $("#sgStop").addEventListener("click",()=>{if(!SG)return;clearInterval(SG.timer);clearTimeout(SG.next);SG.paused=null;$("#sgPause").hidden=true;SG.cards=SG.cards.slice(0,SG.results.length);if(SG.results.length)surgeFinish();else surgeAbort();});
   $("#sgResume").addEventListener("click",surgeResume);
+  $("#sgHistory").addEventListener("click",e=>{if(!e.target.closest("#sgClearRuns")||!confirm("Clear your recent timed runs? Module progress is kept."))return;PROGRESS.surge=[];saveProgress();renderSurgeHistory();$("#sgStart").focus();});
+  // Links that name a mode open the setup with it selected; a run in progress is left alone.
+  document.addEventListener("click",e=>{const a=e.target.closest("a[data-sgmode]");if(!a||surgeRunning())return;$(`input[name="sgMode"][value="${a.dataset.sgmode}"]`).checked=true;$("#sgDebrief").hidden=true;$("#sgSetup").hidden=false;});
   renderSurgeHistory();
 }
 
@@ -2571,10 +2607,11 @@ function renderTeach(){
 }
 function renderPrintCards(){
   $("#casCards").innerHTML=SIMULATION_CARDS.map(c=>`<article class="cas"><h3>${esc(c.id)} <span class="fict">Fictional</span></h3>
-    <p class="small muted" style="margin:0 0 4px">${esc(c.demo)} &middot; ${esc(c.archetype)}</p>
+    <p class="small muted" style="margin:0 0 4px">${esc(c.demo)}</p>
     <p style="margin:4px 0">${esc(c.narrative)}</p>
     <dl class="kv"><dt>Walking</dt><dd>${esc(c.walking)}</dd><dt>Bleeding</dt><dd>${esc(c.bleeding)}</dd><dt>Talking</dt><dd>${esc(c.talking)}</dd><dt>Breathing</dt><dd>${esc(c.breathing)}</dd><dt>RR / HR</dt><dd>${esc(c.rr)} / ${esc(c.hr)}</dd><dt>SBP / GCS</dt><dd>${esc(c.sbp)} / ${esc(c.gcs)}</dd></dl>
-    <p class="small" style="border-top:1px dashed var(--border-strong);padding-top:6px;margin-bottom:0"><b>Answer:</b> TST ${tagHTML(c.expectedTST)} &middot; MITT ${tagHTML(c.expectedMITT)}${DRILL_CONTEXT[c.id]?" (MITT at ED re-triage)":""}</p></article>`).join("");
+    <div class="cas-key small"><p><b>Answer:</b> TST ${tagHTML(c.expectedTST)} &middot; MITT ${tagHTML(c.expectedMITT)}${DRILL_CONTEXT[c.id]?" (MITT at ED re-triage)":""}</p>
+    <p><b>Scenario:</b> ${esc(c.archetype)}</p><p><b>Rationale:</b> ${esc(c.rationale)}</p>${/atropine|hydroxocobalamin/i.test(c.rationale)?`<span class="dose-warn">${esc(DOSE_WARNING)}</span>`:""}</div></article>`).join("");
 }
 function renderGlossary(){
   const q=$("#glossFilter").value.trim().toLowerCase();
@@ -2595,7 +2632,8 @@ function printItem(id){
   const clone=src.cloneNode(true);
   clone.removeAttribute("id"); clone.querySelectorAll("[id]").forEach(e=>e.removeAttribute("id"));
   const srcAreas=src.querySelectorAll("textarea,input"), cl=clone.querySelectorAll("textarea,input");
-  srcAreas.forEach((a,i)=>{if(a.tagName==="TEXTAREA")cl[i].textContent=a.value;else cl[i].setAttribute("value",a.value);});
+  // A text box prints only its visible lines, so filled boxes become wrapping text; blank ones stay as write-in boxes.
+  srcAreas.forEach((a,i)=>{if(!a.value)return;const d=document.createElement("div");d.className="print-val"+(a.tagName==="TEXTAREA"?" area":"");d.textContent=a.value;cl[i].replaceWith(d);});
   clone.querySelectorAll("details").forEach(d=>d.open=true);
   printRoot.innerHTML=""; printRoot.appendChild(clone);
   document.body.classList.add("print-one");
@@ -2614,20 +2652,28 @@ function buildIndex(){
   // Index every incident card, whatever the current filters, then restore them.
   const incF=["#incRegion","#incSearch","#incType","#incVer","#incYear"].map(s=>$(s).value), filtered=incF.some(Boolean);
   if(filtered){resetIncFilters();renderIncidents();}
+  const glossF=$("#glossFilter").value;
+  if(glossF){$("#glossFilter").value="";renderGlossary();}
   document.querySelectorAll("section.tab").forEach(sec=>{
     const tab=sec.id.slice(4); if(tab==="learn"||LANDINGS.has(tab)) return;
     let heading=TAB_NAME[tab];
     sec.querySelectorAll("h1,h2,h3,h4,summary,p,li,td,dd").forEach(el=>{
-      if(el.closest("button,.search-pop,script,#moduleView,#sgRun,#sgDebrief,#trFlow,#trOutcome")) return;
+      if(el.closest("button,.search-pop,script,#moduleView,#sgRun,#sgDebrief,#trFlow,#trOutcome,#findingsBody")) return;
       if(/^H[1-4]$/.test(el.tagName)||el.tagName==="SUMMARY") heading=el.textContent.trim();
       if(el.tagName==="LI"&&el.querySelector("li,p")) return;
       if(el.tagName==="P"&&el.closest("li")) return;
       const t=el.textContent.replace(/\s+/g," ").trim(); if(t.length<3) return;
+      const g=el.closest("#glossList .g"); // the list is rebuilt when filtered, so keep the term's id
+      if(g){const gt=g.querySelector("dt").textContent+": "+t; idx.push({tab,gl:g.id,heading,t:gt,tl:gt.toLowerCase(),h:false}); return;}
       const card=el.closest("[data-inc]");
       idx.push({tab,el,heading,t,tl:t.toLowerCase(),h:/^H[1-4]$|SUMMARY|DT/.test(el.tagName),inc:card?card.dataset.inc:""});
     });
   });
   if(filtered){["#incRegion","#incSearch","#incType","#incVer","#incYear"].forEach((s,k)=>{$(s).value=incF[k];});renderIncidents();}
+  if(glossF){$("#glossFilter").value=glossF;renderGlossary();}
+  // Review findings: the rejected wording can be searched for, but a result only ever shows the correction, labelled and in full.
+  document.querySelectorAll("#findingsBody tr").forEach((el,k)=>{const [bad,good]=REVIEW_FINDINGS[k];
+    idx.push({tab:"sources",el,heading:"Review findings",label:"Correction to an error in the original report:",t:good,tl:(bad+" "+good).toLowerCase(),h:false});});
   const strip=h=>{const d=document.createElement("div");d.innerHTML=h;return d.textContent.replace(/\s+/g," ").trim();};
   MODULES.forEach(m=>{
     idx.push({tab:"learn",mod:m.id,heading:"Module "+m.n,t:m.title+": "+m.short,tl:(m.title+" "+m.short).toLowerCase(),h:true});
@@ -2650,7 +2696,7 @@ function runSearch(input,pop){
   const seen=new Set(), out=[];
   for(const {r} of hits){const key=r.tab+"|"+(r.mod||"")+"|"+r.heading+"|"+r.t.slice(0,40);if(seen.has(key))continue;seen.add(key);out.push(r);if(out.length>=12)break;}
   pop._results=out;
-  pop.innerHTML=`<p class="sr-count" role="status">${hits.length?`${hits.length} match${hits.length===1?"":"es"}${hits.length>out.length?`, showing ${out.length}`:""}`:"No matches"}</p><ul>${out.map((r,i)=>`<li><a href="#${r.mod?"learn/"+r.mod:r.tab}" data-ri="${i}"><span class="r-sec">${SEC_ICON[TAB_SEC[r.tab]]?`<span class="sec-tag" data-sec="${TAB_SEC[r.tab]}">${esc(SEC_NAME[TAB_SEC[r.tab]])}</span>`:""}${esc(TAB_NAME[r.tab])}${r.heading&&r.heading!==TAB_NAME[r.tab]?" &rsaquo; "+esc(r.heading.slice(0,60)):""}</span><span class="r-t">${hl(snippet(r.t,words[0]),words)}</span></a></li>`).join("")}</ul>`;
+  pop.innerHTML=`<p class="sr-count" role="status">${hits.length?`${hits.length} match${hits.length===1?"":"es"}${hits.length>out.length?`, showing ${out.length}`:""}`:"No matches"}</p><ul>${out.map((r,i)=>`<li><a href="#${r.mod?"learn/"+r.mod:r.tab}" data-ri="${i}"><span class="r-sec">${SEC_ICON[TAB_SEC[r.tab]]?`<span class="sec-tag" data-sec="${TAB_SEC[r.tab]}">${esc(SEC_NAME[TAB_SEC[r.tab]])}</span>`:""}${esc(TAB_NAME[r.tab])}${r.heading&&r.heading!==TAB_NAME[r.tab]?" &rsaquo; "+esc(r.heading.slice(0,60)):""}</span><span class="r-t">${r.label?`<strong>${esc(r.label)}</strong> `:""}${hl(r.label?r.t:snippet(r.t,words[0]),words)}</span></a></li>`).join("")}</ul>`;
   pop.hidden=false; input.setAttribute("aria-expanded","true");
 }
 function wireSearch(input,pop){
@@ -2678,6 +2724,10 @@ function wireSearch(input,pop){
       resetIncFilters(); renderIncidents();
       const card=document.querySelector(`[data-inc="${CSS.escape(r.inc)}"]`);
       el=card&&([...card.querySelectorAll("h3,h4,summary,p,li,dd")].find(x=>x.textContent.replace(/\s+/g," ").trim()===r.t)||card);
+    }
+    if(r.gl){
+      if(!document.getElementById(r.gl)){$("#glossFilter").value="";renderGlossary();}
+      el=document.getElementById(r.gl);
     }
     revealEl(el);
     if(!el.hasAttribute("tabindex")) el.setAttribute("tabindex","-1");
@@ -2822,9 +2872,16 @@ function renderRegistry(){
 }
 
 // ============ Drill (scoring adapted from submitTriageDecision) ============
-let currentCardIndex=0, selectedLSIs=new Set(), cardStart=performance.now();
+let currentCardIndex=0, selectedLSIs=new Set(), drillUsed=0, drillFrom=null;
 let sessionTST={a:0,c:0}, sessionMITT={a:0,c:0}, sessionACT={a:0,c:0}, sessionTotalTime=0, sessionTimed=0;
 const answered=new Set();
+// Decision time counts only while an unanswered card is on screen, not while the reader is on another page or browser tab.
+function drillClock(){
+  const now=performance.now();
+  if(drillFrom!==null) drillUsed+=now-drillFrom;
+  drillFrom=currentTab==="drill"&&!document.hidden&&!$("#drillSubmit").disabled?now:null;
+}
+document.addEventListener("visibilitychange",drillClock);
 function radioRow(name,opts){
   return opts.map(([v,cls,l])=>`<label class="choice"><input type="radio" name="${name}" value="${v}"><span class="tag ${cls}">${l}</span></label>`).join("")+
     `<label class="choice"><input type="radio" name="${name}" value=""><span class="tag" style="background:var(--surface-2);color:var(--text-muted)">Skip</span></label>`;
@@ -2833,7 +2890,7 @@ function renderPills(){
   $("#cardPills").innerHTML=SIMULATION_CARDS.map((c,i)=>`<button type="button" class="chip${answered.has(c.id)?" done":""}" aria-pressed="${i===currentCardIndex}" data-i="${i}">${c.id.replace("SIM_","Card ")}${answered.has(c.id)?" ✓":""}</button>`).join("");
 }
 function loadCard(i){
-  currentCardIndex=i; const c=SIMULATION_CARDS[i]; selectedLSIs=new Set(); cardStart=performance.now();
+  currentCardIndex=i; const c=SIMULATION_CARDS[i]; selectedLSIs=new Set(); drillUsed=0; drillFrom=null;
   $("#dTitle").textContent=`${c.id}: ${c.demo}`;
   $("#dArch").textContent=c.archetype;
   $("#dRef").textContent=`${c.incidentRef}. Fictional casualty; not a real patient.`;
@@ -2846,6 +2903,7 @@ function loadCard(i){
   $("#actGrid").innerHTML=DRILL_ACTIONS.map(([k,l])=>`<button type="button" class="act" aria-pressed="false" data-k="${k}">${esc(l)}</button>`).join("");
   const fb=$("#drillFeedback"); fb.hidden=true; fb.innerHTML="";
   $("#drillSubmit").disabled=false;
+  drillClock();
   renderPills();
 }
 function updateScoreBar(){
@@ -2860,7 +2918,8 @@ function submitTriageDecision(){
   const mitt=(document.querySelector('input[name="mitt"]:checked')||{}).value||"";
   const fb=$("#drillFeedback");
   if(!tst&&!mitt){fb.hidden=false;fb.className="feedback mixed";fb.innerHTML="<h4>Choose a TST band, a MITT category, or both.</h4>";fb.focus();return;}
-  const elapsed=(performance.now()-cardStart)/1000;
+  drillClock();
+  const elapsed=drillUsed/1000;
   const key=actionKey(c);
   const groupsMet=key.groups.map(g=>g.some(k=>selectedLSIs.has(k)));
   const isLSICorrect=groupsMet.every(Boolean);
@@ -2869,22 +2928,29 @@ function submitTriageDecision(){
     lines.push(`<p class="res-line ${ok?"good":"bad"}">${ok?"✓ Correct":"✗ Not correct"}: TST you chose ${tagHTML(tst)}, expected ${tagHTML(c.expectedTST)}</p>`);}
   if(mitt){const ok=mitt===c.expectedMITT; sessionMITT.a++; if(ok)sessionMITT.c++; else allGood=false;
     lines.push(`<p class="res-line ${ok?"good":"bad"}">${ok?"✓ Correct":"✗ Not correct"}: MITT you chose ${tagHTML(mitt)}, expected ${tagHTML(c.expectedMITT)}</p>`);}
-  sessionACT.a++; if(isLSICorrect) sessionACT.c++; else allGood=false;
-  const need=key.groups.map((g,ix)=>`${groupsMet[ix]?"✓":"✗"} ${g.map(k=>ACTION_LABEL[k]).join(" or ")}`).join("; ");
-  lines.push(`<p class="res-line ${isLSICorrect?"good":"bad"}">${isLSICorrect?"✓ Key actions selected":"✗ Key action missing"}: ${esc(need)}</p>`);
+  // Actions are optional: with none selected they are not scored. Choices outside the key have not been assessed for the case, so say so.
+  const tried=selectedLSIs.size>0;
+  const extra=[...selectedLSIs].filter(k=>!key.groups.some(g=>g.includes(k))&&!key.consider.includes(k));
+  if(tried){sessionACT.a++; if(isLSICorrect) sessionACT.c++; else allGood=false;}
+  const need=key.groups.map((g,ix)=>`${tried?(groupsMet[ix]?"✓ ":"✗ "):""}${g.map(k=>ACTION_LABEL[k]).join(" or ")}`).join("; ");
+  if(tried) lines.push(`<p class="res-line ${isLSICorrect?"good":"bad"}">${isLSICorrect?"✓ Key actions selected":"✗ Key action missing"}: ${esc(need)}</p>`);
+  else lines.push(`<p class="res-line">Actions not attempted, so not scored. Key actions for this card: ${esc(need)}</p>`);
+  if(extra.length) lines.push(`<p class="res-line">Not assessed: ${esc(extra.map(k=>ACTION_LABEL[k]).join(", "))}. The answer key does not cover these choices for this casualty, so they are neither confirmed nor ruled out.</p>`);
   if(key.consider.length) lines.push(`<p class="small">Also consider (not scored; no verified source): ${esc(key.consider.map(k=>ACTION_LABEL[k]).join(", "))}.</p>`);
   sessionTotalTime+=elapsed; sessionTimed++;
   answered.add(c.id);
   const injuryScore=c.iss>0?`Fictional scenario scores: ISS ${c.iss}, NISS ${c.niss}`:"ISS/NISS not applicable (no anatomical injury)";
   const doseCard = /atropine|hydroxocobalamin/i.test(c.rationale+c.pathway);
   fb.hidden=false;
-  fb.className="feedback "+(allGood?"good":"bad");
-  fb.innerHTML=`<h4>${allGood?"✓ All correct":"Review the answer"} <span class="small muted">(${elapsed.toFixed(1)} s)</span></h4>${lines.join("")}
+  fb.className="feedback "+(!allGood?"bad":extra.length?"mixed":"good");
+  const verdict=!allGood?"Review the answer":extra.length?"✓ Triage and key actions correct; other choices not assessed":tried?"✓ All correct":"✓ Triage correct";
+  fb.innerHTML=`<h4>${verdict} <span class="small muted">(${elapsed.toFixed(1)} s)</span></h4>${lines.join("")}
     <p><strong>Rationale.</strong> ${esc(c.rationale)}</p>
     <p><strong>Pathway.</strong> ${esc(c.pathway)}</p>
     ${doseCard?`<span class="dose-warn">${esc(DOSE_WARNING)}</span>`:""}
     <p class="small muted">${esc(injuryScore)}</p>`;
-  $("#drillSubmit").disabled=true;
+  $("#drillSubmit").disabled=true; drillFrom=null;
+  document.querySelectorAll("#actGrid button,#tstChoices input,#mittChoices input").forEach(e=>{e.disabled=true;}); // the marked answer stays as submitted
   updateScoreBar(); renderPills(); fb.focus();
 }
 function resetDrill(){
@@ -2943,12 +3009,17 @@ function recalculateSurgeModel(){
   const icu=Math.round(total*rates.icu);
   const paedCount=Math.round(total*(paedShare/100));
   const il=!rates.sourced;
-  const capNote = cap>0 ? (peak>=cap?`At or above your figure of ${cap}`:`Below your figure of ${cap}`) : "Enter a local figure to compare. No validated national figure exists.";
+  // A figure outside the field's own limits is not compared. Near the boundary, show enough decimals to agree with the comparison.
+  const capEl=$("#modCap"), capOk=capEl.validity.valid;
+  if(capOk) capEl.removeAttribute("aria-invalid"); else capEl.setAttribute("aria-invalid","true");
+  $("#modCapErr").textContent=capOk?"":"Enter a whole number from 1 to 50 to compare with your P1 capacity.";
+  let dp=1; if(capOk&&cap>0) while(dp<4&&peak!==cap&&+peak.toFixed(dp)===cap) dp++;
+  const capNote = !capOk ? "Not compared: enter a whole number from 1 to 50." : cap>0 ? (peak>=cap?`At or above your figure of ${cap}`:`Below your figure of ${cap}`) : "Enter a local figure to compare. No validated national figure exists.";
   $("#surgeOut").innerHTML=[
     tile(`${arrivals6h}`,"Arrivals within 6 h",rates.sourced?"Manchester: 138/153 (90%) within 6 h":"Manchester 6 h share applied (illustrative here)",il),
     tile(`${walkins}`,"Self-presenting / walk-in",rates.sourced?"Manchester: 95/153 self-presented as P3":"Illustrative rate",il),
     tile(`${totalP1}`,"P1 casualties",rates.sourced?"21 NWAS P1 / 153 presentations"+(applyElderly?"; ×0.88 illustrative factor":""):"Illustrative rate",il||applyElderly),
-    tile(`${peak.toFixed(1)} / h`,"Peak P1 per MTC, first hour","Illustrative: assumes 65% of P1s in the first hour (no source). "+capNote,true),
+    tile(`${peak.toFixed(dp)} / h`,"Peak P1 per MTC, first hour","Illustrative: assumes 65% of P1s in the first hour (no source). "+capNote,true),
     tile(`${surgeries}`,"Damage control surgery",rates.sourced?"Manchester: 21/153 (14%)":"Illustrative rate",il),
     tile(`${icu}`,"Critical care admissions",rates.sourced?"Manchester: 24/153, 19 at MTCs":"Illustrative rate",il),
     tile(`${paedCount}`,"Children",paedMnarFix?`About ${Math.round(paedCount*0.672)} without complete pre-hospital vital signs (67.2%, TARN under-16s)`:"Missing-vitals rate not applied",false)
@@ -3019,7 +3090,7 @@ renderHome(); renderIncidentFilters(); renderIncidents(); renderRegistry(); init
 renderTeach(); renderPrintCards(); renderGlossary(); $("#glossFilter").addEventListener("input",renderGlossary);
 initTrainer(); initSurgeExercise(); renderProgress(); cueTables();
 (function(){
-  if(!route(false)){ const last=store.get("mch-tab"); showTab(TABS.some(t=>t[0]===last)?last:"home"); }
+  if(!route(false)){ const last=store.get("mch-tab"); if(!location.hash.slice(1)&&TABS.some(t=>t[0]===last)) startTab=last; showTab(TABS.some(t=>t[0]===last)?last:"home"); }
   // A page whose heading shares its hash (#europe-lessons, #registry) should open at the top, with the breadcrumb in view.
   const top=()=>{if(TABS.some(t=>t[0]===decodeURIComponent(location.hash.slice(1))))window.scrollTo(0,0);};
   top(); window.addEventListener("load",top,{once:true});
