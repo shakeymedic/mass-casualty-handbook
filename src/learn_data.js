@@ -242,7 +242,7 @@ const MODULES = [
 <li>London Code Red algorithm 2018: Pack A is 4 units red cells and 4 FFP; Pack B is 6 red cells, 6 FFP, 2 pools cryoprecipitate and 1 pool platelets. Other networks differ.</li>
 <li>Inadequate psychological support for staff was a reported gap after the 2017 attacks (Skryabina et al.).</li>
 </ul>`,
-  links:[["sops","Draft hospital SOPs"],["planning","Illustrative surge calculator"],["surge","Timed surge exercise (MITT mode)"]],
+  links:[["sops","Draft hospital SOPs"],["planning","Illustrative surge calculator"],["surge","Timed surge exercise (MITT mode)","MITT"]],
   quiz:[
     {q:"At Manchester Arena, how many of the 153 patients who reached hospital made their own way there as P3?",o:["14","59","95","138"],a:2,
      why:"95 self-presented as P3, 14 of them outside the local network. 59 were conveyed by NWAS. The paper does not reconcile 59 + 95 = 154 with the cohort of 153.",src:S("VR","Dark et al. EMJ 2021",U.dark)},

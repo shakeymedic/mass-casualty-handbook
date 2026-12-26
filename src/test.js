@@ -765,6 +765,212 @@ const US_RE = new RegExp('\\b(' + US_WORDS.join('|') + '|\\w+(?<!s|pr|sei|cap|re
   ok('phone: brand text not clipped to an ellipsis at 375 px', await mp.evaluate(() => { const b = document.querySelector('.brand-name'); return b.scrollWidth <= b.clientWidth + 1; }));
   await ph.close();
 
+  // ---------- Second-opinion review, December 2026 (docs/perplexity-review-astra.md): one group of checks per bug ----------
+  {
+  // __skew moves the page's clock forward without waiting.
+  async function reviewPage(width, height, hash, opts = {}) {
+    const ctx = await browser.newContext({ viewport: { width, height }, hasTouch: !!opts.touch, isMobile: !!opts.touch });
+    await ctx.addInitScript(() => { const now = performance.now.bind(performance); window.__skew = 0; performance.now = () => now() + window.__skew; });
+    if (opts.init) await ctx.addInitScript(opts.init);
+    const p = await ctx.newPage(), tag = opts.tag || 'review';
+    p.on('pageerror', e => errors.push(`[${tag}] pageerror: ${e.message}`));
+    p.on('dialog', d => d.accept());
+    await p.route('**/*', r => r.request().url().startsWith('file://') ? r.continue() : r.abort());
+    await p.goto(URL + (hash || '')); await p.waitForTimeout(80);
+    return p;
+  }
+  const activeTab = p => p.evaluate(() => document.querySelector('section.tab.active').id.slice(4));
+
+  // B01, B04, B05: casualty drill marking and timing
+  const dr = await reviewPage(1280, 900, '#drill', { tag: 'review-drill' });
+  const allActs = [];
+  for (let i = 0; i < 10; i++) {
+    await dr.click(`#cardPills button[data-i="${i}"]`);
+    await dr.evaluate(() => { const c = SIMULATION_CARDS[currentCardIndex]; document.querySelector(`input[name="tst"][value="${c.expectedTST}"]`).checked = true; document.querySelectorAll('#actGrid button').forEach(b => b.click()); });
+    await dr.click('#drillSubmit');
+    allActs.push(await dr.textContent('#drillFeedback'));
+  }
+  ok('B01 drill: selecting every action is never reported as "All correct" (10 cards)', allActs.every(t => !/All correct/.test(t)), String(allActs.filter(t => /All correct/.test(t)).length));
+  ok('B01 drill: extra actions are named as not assessed', allActs.every(t => /Not assessed/.test(t)));
+  ok('B01 drill: choices are frozen once the answer is marked', await dr.evaluate(() => [...document.querySelectorAll('#actGrid button, #tstChoices input, #mittChoices input')].every(e => e.disabled)));
+  await dr.click('#drillReset');
+  ok('B01 drill: choices are available again on a new card', await dr.evaluate(() => [...document.querySelectorAll('#actGrid button, #tstChoices input, #mittChoices input')].every(e => !e.disabled)));
+  await dr.check('input[name="tst"][value="P1"]', { force: true });
+  await dr.click('#drillSubmit');
+  const skipped = await dr.textContent('#drillFeedback');
+  ok('B04 drill: skipping the optional actions is not marked wrong', !/Review the answer/.test(skipped) && /Triage correct/.test(skipped) && /not attempted/.test(skipped), skipped.slice(0, 160));
+  ok('B04 drill: skipped actions are left out of the score', (await dr.textContent('#scACT')) === '0/0', await dr.textContent('#scACT'));
+  await dr.click('#cardPills button[data-i="0"]');
+  await dr.check('input[name="tst"][value="P1"]', { force: true }); await dr.click('#actGrid button[data-k="pelvic_splint"]'); await dr.click('#drillSubmit');
+  ok('B04 drill: an attempted but wrong action is still marked', /Review the answer/.test(await dr.textContent('#drillFeedback')) && (await dr.textContent('#scACT')) === '0/1');
+  await dr.context().close();
+  const tm = await reviewPage(1280, 900, '#home', { tag: 'review-time' });
+  const drillSecs = async () => { await tm.check('input[name="tst"][value="P1"]', { force: true }); await tm.click('#drillSubmit'); return parseFloat((await tm.textContent('#drillFeedback h4 .small')).replace('(', '')); };
+  await tm.evaluate(() => { window.__skew += 60000; });
+  await tm.evaluate(() => { location.hash = 'drill'; }); await tm.waitForTimeout(80);
+  let secs = await drillSecs();
+  ok('B05 drill: time on other pages before opening the drill is not counted', secs < 10, secs + ' s');
+  await tm.click('#cardPills button[data-i="1"]'); await tm.evaluate(() => { window.__skew += 5000; location.hash = 'home'; }); await tm.waitForTimeout(80);
+  await tm.evaluate(() => { window.__skew += 60000; location.hash = 'drill'; }); await tm.waitForTimeout(80);
+  secs = await drillSecs();
+  ok('B05 drill: the clock stops while away from the page and keeps the time already used', secs >= 5 && secs < 15, secs + ' s');
+  await tm.click('#cardPills button[data-i="2"]');
+  await tm.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange')); window.__skew += 60000; delete document.hidden; document.dispatchEvent(new Event('visibilitychange')); });
+  secs = await drillSecs();
+  ok('B05 drill: the clock stops while the browser tab is hidden', secs < 10, secs + ' s');
+  await tm.context().close();
+
+  // B02, B12: site search
+  const se = await reviewPage(1280, 900, '#home', { tag: 'review-search' });
+  const hitsFor = async q => { await se.fill('#siteSearch', ''); await se.fill('#siteSearch', q); await se.waitForTimeout(60); return se.$$eval('#searchResults li', ls => ls.map(l => l.textContent)); };
+  const rejected = await se.evaluate(() => REVIEW_FINDINGS.map(r => r[0]));
+  const shown = [];
+  for (const q of ['20 mg', '1.5 to 10 mg', '5–10 mg', 'lipid emulsion', 'up to 20', 'SBP <110', 'atropine for nerve agents']) for (const t of await hitsFor(q)) shown.push([q, t]);
+  const leaks = shown.filter(([, t]) => /1\.5 to 10 mg|up to 20 mg|4–6 g of 20% over 24 hours|SBP <110/.test(t));
+  ok('B02 search: rejected wording from the review findings is never shown in a result', shown.length > 0 && leaks.length === 0, JSON.stringify(leaks.slice(0, 2)));
+  const mg = (await hitsFor('1.5 to 10 mg')).filter(t => /Review findings/.test(t));
+  ok('B02 search: the finding is still found, labelled as a correction and not cut short', mg.length === 1 && /Correction to an error in the original report/.test(mg[0]) && /Pupil size is not an endpoint\./.test(mg[0]), JSON.stringify(mg));
+  ok('B02 search: every review finding is indexed once, with its label', await se.evaluate(() => SEARCH_INDEX.filter(r => r.label).length === REVIEW_FINDINGS.length) && rejected.length === 10);
+  await se.click('#searchResults a:has-text("Correction to an error")', { timeout: 3000 }).catch(() => {}); await se.waitForTimeout(80);
+  ok('B02 search: the result opens the full row in the review findings table', (await activeTab(se)) === 'sources' && await se.evaluate(() => document.activeElement.closest('#findingsBody') !== null));
+  await hitsFor('acetylcholinesterase');
+  await se.goto(URL + '#glossary'); await se.fill('#glossFilter', 'zzz');
+  await hitsFor('acetylcholinesterase');
+  await se.click('#searchResults a:has-text("Glossary") >> nth=0'); await se.waitForTimeout(80);
+  const gl = await se.evaluate(() => { const a = document.activeElement, r = a.getBoundingClientRect(); return { count: document.getElementById('glossCount').textContent, inList: !!a.closest('#glossList'), text: a.textContent, top: r.top }; });
+  ok('B12 search: a glossary result clears a filter that hides the term and moves to it', /^36 of 36|^(\d+) of \1 /.test(gl.count) && gl.inList && /acetylcholinesterase/i.test(gl.text) && gl.top > 0 && gl.top < 900, JSON.stringify(gl).slice(0, 200));
+  await se.context().close();
+  const sf = await reviewPage(1280, 900, '#glossary', { tag: 'review-search2' });
+  await sf.fill('#glossFilter', 'zzz'); await sf.fill('#siteSearch', 'acetylcholinesterase'); await sf.waitForTimeout(80);
+  ok('B12 search: the whole glossary is indexed even if a filter was on at the first search', (await sf.$$eval('#searchResults .r-sec', els => els.filter(e => /Glossary/.test(e.textContent)).length)) >= 1 && /^0 of/.test(await sf.textContent('#glossCount')));
+  await sf.context().close();
+
+  // B03: the casualty is readable, not under the clock or the answers, on every arrival on small phones
+  for (const [w, h] of [[320, 568], [360, 640], [568, 320]]) {
+    const sp = await reviewPage(w, h, '#surge', { tag: 'review-surge-' + w, touch: true });
+    await sp.tap('#sgStart');
+    const bad = [];
+    for (let i = 0; i < 10; i++) {
+      await sp.waitForFunction(k => SG.i === k && SG.results.length === k, i); await sp.waitForTimeout(60);
+      const v = await sp.evaluate(() => {
+        const ps = document.querySelectorAll('#sgCase p'), hit = (x, y) => { const e = document.elementFromPoint(x, y); return !!(e && e.closest('#sgCase')); };
+        const a = ps[0].getBoundingClientRect(), b = ps[1].getBoundingClientRect(), btn = [...document.querySelectorAll('#sgCats button')].map(x => x.getBoundingClientRect());
+        return { demo: hit(a.left + 8, a.top + 4) && hit(a.left + 8, a.bottom - 4), firstLine: hit(b.left + 8, b.top + 6) && hit(b.left + 8, b.top + 18), top: Math.round(a.top), clock: (() => { const k = document.getElementById('sgClock'), r = k.getBoundingClientRect(); return document.elementFromPoint(r.left + 6, r.top + 4) === k && document.elementFromPoint(r.left + 6, r.bottom - 4) === k; })(), btns: btn.every(r => r.top >= 0 && r.bottom <= innerHeight && r.height >= 44) };
+      });
+      if (!v.demo || !v.firstLine || !v.clock || !v.btns) bad.push(i + ':' + JSON.stringify(v));
+      await sp.evaluate(n => { window.scrollBy(0, n); document.querySelector('#sgCats button').click(); }, i % 2 ? 300 : -300);
+    }
+    ok(`B03 surge ${w}x${h}: clock, start of the case and all answers visible on each of 10 arrivals`, bad.length === 0, bad.slice(0, 2).join(' '));
+    await sp.context().close();
+  }
+
+  // B06, B08: retry verdict, and reset scope
+  const lp = await reviewPage(1280, 900, '#learn/m1', { tag: 'review-learn' });
+  const answerAll = (p, right) => p.evaluate(right => { const m = MODULES[0]; m.quiz.forEach((q, i) => { const v = right ? q.a : (q.a + 1) % q.o.length; document.querySelector(`input[name="m1-q${i}"][value="${v}"]`).checked = true; document.querySelector(`#m1-q${i} [data-check]`).click(); }); }, right);
+  await lp.click('#mt-quiz'); await answerAll(lp, true);
+  ok('B06 quiz: a passing attempt reads "Module passed"', /Module passed: 8\/8/.test(await lp.textContent('#quizSummary')) && /has been saved/.test(await lp.textContent('#quizSummary')));
+  await lp.click('#quizRetry'); await answerAll(lp, false);
+  const retry = await lp.textContent('#quizSummary');
+  ok('B06 quiz: a failed retry is not reported as passed, and the earlier pass is explained', !/Module passed/.test(retry) && /0\/8 this attempt \(best 8\/8\)/.test(retry) && /earlier pass/.test(retry) && await lp.evaluate(() => PROGRESS.modules.m1.passed === true), retry.slice(0, 200));
+  await lp.evaluate(() => { PROGRESS.surge = [1, 2, 3, 4, 5].map(k => ({ d: new Date().toISOString(), mode: 'TST', n: 5, acc: 80, over: 0, under: 1, to: 0, mean: k })); saveProgress(); renderSurgeHistory(); });
+  await lp.goto(URL + '#learn'); await lp.click('#resetProgress');
+  const afterReset = await lp.evaluate(() => { const s = JSON.parse(localStorage.getItem('mch-progress-v1')); return { mods: Object.keys(s.modules).length, runs: s.surge.length }; });
+  ok('B08 reset: clearing module progress keeps the timed runs', afterReset.mods === 0 && afterReset.runs === 5, JSON.stringify(afterReset));
+  await lp.goto(URL + '#surge');
+  if (await lp.locator('#sgClearRuns').count()) await lp.click('#sgClearRuns');
+  ok('B08 reset: the timed runs have their own clear button', await lp.evaluate(() => JSON.parse(localStorage.getItem('mch-progress-v1')).surge.length === 0 && document.getElementById('sgHistory').textContent === ''));
+  await lp.context().close();
+
+  // B07: a write that fails is not reported as saved
+  for (const [name, init] of [['access denied', () => { Object.defineProperty(window, 'localStorage', { get() { throw new Error('blocked'); } }); }], ['write fails', () => { Storage.prototype.setItem = () => { throw new Error('quota'); }; }]]) {
+    const wp = await reviewPage(1280, 900, '#learn/m1', { tag: 'review-store', init });
+    await wp.click('#mt-quiz'); await answerAll(wp, true);
+    const t = await wp.textContent('#quizSummary');
+    ok(`B07 storage (${name}): the pass is shown with a not-saved warning`, /Module passed: 8\/8/.test(t) && !/has been saved/.test(t) && /could not be saved/.test(t) && /Not saved/.test(await wp.textContent('#heroProgress')), t.slice(0, 160));
+    await wp.reload(); await wp.waitForTimeout(80);
+    ok(`B07 storage (${name}): the warning is true, a reload starts again`, await wp.evaluate(() => modState(MODULES[0]).done === 0));
+    await wp.context().close();
+  }
+
+  // B09, B16: printed output
+  const pp = await reviewPage(1280, 900, '#teach', { tag: 'review-print' });
+  await pp.evaluate(() => { window.print = () => {}; });
+  const longText = Array.from({ length: 80 }, (_, i) => `Debrief line ${i}`).join('\n');
+  await pp.fill('#hd2', longText); await pp.fill('#pr-debrief input >> nth=0', 'Exercise with a very long name '.repeat(6).trim());
+  await pp.click('[data-print="pr-debrief"]'); await pp.emulateMedia({ media: 'print' });
+  const pf = await pp.evaluate(() => { const root = document.getElementById('printRoot'), v = [...root.querySelectorAll('.print-val')], long = v.find(e => /Debrief line 0/.test(e.textContent)) || root.querySelectorAll('textarea')[1];
+    return { all: long.textContent.split('\n').length, clipped: long.scrollHeight > long.clientHeight + 2, areas: root.querySelectorAll('textarea').length, inputs: root.querySelectorAll('input').length, page: long.getBoundingClientRect().height }; });
+  ok('B09 print: a long debrief answer prints in full, with line breaks kept', pf.all === 80 && !pf.clipped && pf.page > 1000, JSON.stringify(pf));
+  ok('B09 print: blank answers stay as write-in boxes and a long name wraps', pf.areas === 6 && pf.inputs === 2, JSON.stringify(pf));
+  ok('B09 print: the on-screen form is untouched', (await pp.inputValue('#hd2')) === longText);
+  await pp.evaluate(() => window.dispatchEvent(new Event('afterprint'))); await pp.emulateMedia({ media: 'screen' });
+  await pp.goto(URL + '#printables'); await pp.evaluate(() => { window.print = () => {}; }); await pp.click('[data-print="pr-cards"]');
+  const cc = await pp.evaluate(() => [...document.querySelectorAll('#printRoot .cas')].map((el, i) => { const c = SIMULATION_CARDS[i], key = el.querySelector('.cas-key'), front = el.cloneNode(true); const k = front.querySelector('.cas-key'); if (k) k.remove();
+    return { id: c.id, why: !!key && key.textContent.includes(c.rationale), arch: front.textContent.includes(c.archetype), cat: /\bP[123]\b|NOT BREATHING|\bDEAD\b|Not Breathing/.test(front.textContent), last: !!key && key === el.lastElementChild, dose: !/atropine|hydroxocobalamin/i.test(c.rationale) || (!!key && key.textContent.includes(DOSE_WARNING)) }; }));
+  ok('B16 cards: all ten printed cards carry the rationale, with the dose warning where needed, after the fold', cc.length === 10 && cc.every(c => c.why && c.last && c.dose), cc.filter(c => !c.why).map(c => c.id).join(','));
+  ok('B16 cards: no category or scenario label above the fold', cc.every(c => !c.arch && !c.cat), cc.filter(c => c.arch || c.cat).map(c => c.id).join(','));
+  await pp.context().close();
+
+  // B10: keyboard focus stays in the mobile menu
+  const kb = await reviewPage(320, 568, '#home', { tag: 'review-menu' });
+  const inMenu = () => kb.evaluate(() => !!document.activeElement.closest('#sidebar'));
+  for (const [btn, name, first] of [['#menuBtn', 'Menu', 'menuClose'], ['#searchBtn', 'Search', 'siteSearchM']]) {
+    await kb.click(btn); await kb.waitForTimeout(80);
+    const start = await kb.evaluate(() => document.activeElement.id);
+    await kb.focus('#menuClose'); await kb.keyboard.press('Shift+Tab'); const back = await inMenu();
+    await kb.focus('#siteNav a[data-tab="glossary"]'); await kb.keyboard.press('Tab'); const fwd = await inMenu();
+    const bg = await kb.evaluate(() => ['header.site', '#main', 'footer.site'].every(s => document.querySelector(s).inert));
+    ok(`B10 menu (${name}): Tab and Shift+Tab stay inside and the page behind is inert`, start === first && back && fwd && bg, JSON.stringify({ start, back, fwd, bg }));
+    await kb.keyboard.press('Escape');
+    ok(`B10 menu (${name}): Escape returns focus to the ${name} button and releases the page`, (await kb.evaluate(() => '#' + document.activeElement.id)) === btn && await kb.evaluate(() => !document.querySelector('#main').inert && !document.querySelector('header.site').inert));
+  }
+  await kb.click('#menuBtn'); await kb.waitForTimeout(80); await kb.focus('#siteNav a[data-tab="clinical"]'); await kb.keyboard.press('Enter'); await kb.waitForTimeout(80);
+  ok('B10 menu: choosing a page moves focus to its heading', (await activeTab(kb)) === 'clinical' && await kb.evaluate(() => document.activeElement.tagName === 'H1' && !!document.activeElement.closest('#tab-clinical')));
+  await kb.context().close();
+
+  // B11: Back to the address without a hash
+  const hb = await reviewPage(1280, 900, '', { tag: 'review-back' });
+  await hb.click('#siteNav a[data-tab="clinical"]'); await hb.waitForTimeout(60); await hb.goBack(); await hb.waitForTimeout(80);
+  const b1 = await activeTab(hb); await hb.goForward(); await hb.waitForTimeout(80); const b2 = await activeTab(hb);
+  ok('B11 history: Back returns to Home from a fresh start, and Forward works', b1 === 'home' && b2 === 'clinical', b1 + ' ' + b2);
+  await hb.goto('about:blank'); await hb.goto(URL); await hb.waitForTimeout(80); const s0 = await activeTab(hb);
+  await hb.click('#siteNav a[data-tab="triage"]'); await hb.waitForTimeout(60); await hb.goBack(); await hb.waitForTimeout(80);
+  ok('B11 history: Back returns to the remembered start page', s0 === 'clinical' && (await activeTab(hb)) === 'clinical', s0 + ' ' + await activeTab(hb));
+  await hb.context().close();
+
+  // B13: module 4's MITT link
+  const ml = await reviewPage(1280, 900, '#learn/m4', { tag: 'review-mitt' });
+  await ml.click('#mt-learn'); await ml.click('#mp-learn a:has-text("MITT mode")'); await ml.waitForTimeout(80);
+  ok('B13 link: "Timed surge exercise (MITT mode)" opens the setup with MITT selected', (await activeTab(ml)) === 'surge' && await ml.isChecked('input[name="sgMode"][value="MITT"]') && await ml.isVisible('#sgSetup'));
+  await ml.check('input[name="sgMode"][value="TST"]'); await ml.click('#sgStart');
+  await ml.goto(URL + '#learn/m4'); await ml.click('#mt-learn'); await ml.click('#mp-learn a:has-text("MITT mode")'); await ml.waitForTimeout(80);
+  ok('B13 link: a run already in progress is left alone', await ml.evaluate(() => SG.mode === 'TST' && !!SG.paused && document.getElementById('sgSetup').hidden));
+  await ml.context().close();
+
+  // B14: capacity comparison
+  const cp = await reviewPage(1280, 900, '#planning', { tag: 'review-cap' });
+  const setCap = (total, cap) => cp.evaluate(([total, cap]) => { document.getElementById('modTotal').value = total; document.getElementById('modMtc').value = 2; document.getElementById('modElderly').checked = false; const c = document.getElementById('modCap'); c.value = cap; c.dispatchEvent(new Event('input')); return [...document.querySelectorAll('#surgeOut .tile')].find(t => /Peak P1/.test(t.textContent)).textContent; }, [total, cap]);
+  const near = await setCap(22, '1');
+  ok('B14 planning: the figure shown agrees with the comparison near the boundary', /^0\.9\d+ \/ h/.test(near) && /Below your figure of 1/.test(near), near);
+  const over = await setCap(22, '51');
+  ok('B14 planning: an out-of-range figure is not compared, and a message says why', !/your figure of 51/.test(over) && /whole number from 1 to 50/.test(await cp.textContent('#modCapErr').catch(() => '')) && (await cp.getAttribute('#modCap', 'aria-invalid')) === 'true', over);
+  const sane = await setCap(153, '5');
+  ok('B14 planning: a valid figure clears the message and is compared', /At or above your figure of 5|Below your figure of 5/.test(sane) && (await cp.textContent('#modCapErr').catch(() => 'x')) === '' && (await cp.getAttribute('#modCap', 'aria-invalid')) === null, sane);
+  await cp.context().close();
+
+  // B15: late answers and runs without a decision
+  const lt = await reviewPage(1280, 900, '#surge', { tag: 'review-late' });
+  await lt.click('#sgStart');
+  await lt.evaluate(() => { window.__skew += 30100; const c = SG.cards[SG.i]; document.querySelector(`#sgCats [data-cat="${c.expectedTST}"]`).click(); });
+  ok('B15 surge: an answer after the time limit counts as no decision', await lt.evaluate(() => SG.results.length === 1 && SG.results[0].ch === null && SG.results[0].cls === 'timeout'));
+  await lt.evaluate(() => document.getElementById('sgStop').click()); await lt.waitForSelector('#sgDebrief:not([hidden])');
+  const none = await lt.textContent('#sgDebrief .metric-tiles');
+  ok('B15 surge: with no decisions the debrief and history say so instead of 0.0 s', /No decisions/.test(none) && !/0\.0 s/.test(none) && await lt.evaluate(() => PROGRESS.surge[PROGRESS.surge.length - 1].mean === null && /No decisions/.test(document.getElementById('sgHistory').textContent)), none.slice(-90));
+  await lt.evaluate(() => { PROGRESS.surge = [{ d: new Date().toISOString(), mode: 'TST', n: 1, acc: 0, over: 0, under: 0, to: 1, mean: 0 }]; renderSurgeHistory(); });
+  ok('B15 surge: older saved runs with no decisions are shown the same way', /No decisions/.test(await lt.textContent('#sgHistory')));
+  await lt.context().close();
+  }
+
   ok('no console/page errors', errors.length === 0, errors.join(' | '));
   console.log(results.join('\n'));
   console.log(`\n${results.filter(r => r.startsWith('PASS')).length}/${results.length} passed`);
