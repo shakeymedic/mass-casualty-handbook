@@ -1,0 +1,6 @@
+# Repository-only files (review reports, notes) are not part of the site.
+/docs/perplexity-fixes.md  /404.html  404!
+/docs/perplexity-review-astra.md  /404.html  404!
+/README.md  /404.html  404!
+/tests/*  /404.html  404!
+/.github/*  /404.html  404!
